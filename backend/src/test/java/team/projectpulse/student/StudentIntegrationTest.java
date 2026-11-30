@@ -393,7 +393,10 @@ class StudentIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void testStudentCannotDeactivateHerself() throws Exception {
-        // Extension 1a: an attempt to deactivate one's own student account
+        // Extension 1a: an attempt to deactivate one's own student account. End to end she is refused because a
+        // student is neither a course admin nor an assigned instructor; this test stays green with the explicit
+        // self-check deleted. StudentSecurityServiceTest.testCallerNamingHerselfIsRefusedEvenIfOtherwiseAdmitted pins
+        // that check.
         deactivate(4, this.studentJohnToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
         assertUnchanged(4, 1);
     }
