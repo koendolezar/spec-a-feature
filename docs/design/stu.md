@@ -144,4 +144,5 @@ No schema change or migration. The existing `Student.enabled` field and optional
 | Weekly reminders after deactivation or team removal | `WeeklyReminderSchedulerTest` | No reminder is sent to the inactive or unteamed student. |
 | Generic student update tries to disable an active student | `StudentServiceTest` | The lifecycle flag is unchanged. |
 | Generic student update re-enables a deactivated student (interim reactivation path) | `StudentServiceTest` | The account becomes active; the student stays off any team. |
+| An edit form opened before the student was deactivated is saved afterwards | Cypress student-management flow | The student stays deactivated: the form asks to enable only when it showed the switch. |
 
