@@ -39,7 +39,7 @@
           <el-tag type="danger" v-else>Disabled</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="Operations" width="120">
+      <el-table-column label="Operations" width="130">
         <template #default="{ row }">
           <el-button
             icon="Edit"
@@ -47,6 +47,16 @@
             plain
             type="primary"
             @click.stop="showEditStudentDialog(row)"
+          ></el-button>
+          <el-button
+            icon="SwitchButton"
+            circle
+            plain
+            type="danger"
+            title="Deactivate"
+            aria-label="Deactivate student"
+            data-cy="deactivate-student"
+            @click.stop="confirmDeactivation(row)"
           ></el-button>
         </template>
       </el-table-column>
@@ -77,8 +87,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { searchStudents } from '@/apis/student'
+import { h, onMounted, ref } from 'vue'
+import { deactivateStudent, searchStudents } from '@/apis/student'
 import type {
   SearchStudentByCriteriaResponse,
   Student,
@@ -86,7 +96,7 @@ import type {
 } from '@/apis/student/types'
 import { useSettingsStore } from '@/stores/settings'
 import EditStudentForm from './EditStudentForm.vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const searchCriteria = ref<StudentSearchCriteria>({
   sectionId: NaN,
@@ -161,6 +171,54 @@ function showEditStudentDialog(student: Student) {
 
 function closeDialog() {
   dialogVisible.value = false
+  loadStudents()
+}
+
+// UC-STU-deactivate-student, steps 3 to 6
+async function confirmDeactivation(student: Student) {
+  const name = `${student.firstName} ${student.lastName}`
+
+  // Extension 3a: already deactivated, so say so and send nothing
+  if (!student.enabled) {
+    ElMessage.info(`${name} is already deactivated.`)
+    return
+  }
+
+  // Step 4: state the consequences (the use case's Associated Information) and ask for confirmation.
+  // Built with h() rather than an HTML string so a student's name can never be interpreted as markup.
+  const team = student.teamName ? `team ${student.teamName}` : 'any team'
+  const warning = h('div', { 'data-cy': 'deactivate-student-warning' }, [
+    h('p', `Deactivate ${name}?`),
+    h('ul', [
+      h('li', `${name} will no longer be able to log in, and any session already open stops working.`),
+      h(
+        'li',
+        `${name} will be removed from ${team}, will stop receiving weekly reminders, and can no longer be evaluated by former teammates. Reactivating the account later does not restore the team.`
+      ),
+      h(
+        'li',
+        `Weekly activity reports and peer evaluations already submitted are kept. Peer evaluation reports show ${name} only for weeks with saved evaluations and never list ${name} as missing.`
+      )
+    ]),
+    h('p', 'This is not a deletion.')
+  ])
+
+  try {
+    await ElMessageBox.confirm(warning, 'Deactivate student', {
+      confirmButtonText: 'Deactivate',
+      cancelButtonText: 'Cancel',
+      type: 'warning',
+      customClass: 'deactivate-student-confirm'
+    })
+  } catch {
+    // Extension 4a: cancelled at the warning, so nothing is sent and nothing changes
+    return
+  }
+
+  // Steps 5 and 6. The server's message says whether this request changed anything, since the student may have
+  // been deactivated by someone else after this page loaded (extension 3a).
+  const result = await deactivateStudent(student.id as number)
+  ElMessage.success(result.message)
   loadStudents()
 }
 
