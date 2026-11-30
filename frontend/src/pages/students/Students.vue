@@ -218,8 +218,13 @@ async function confirmDeactivation(student: Student) {
 
   // Steps 5 and 6. The server's message says whether this request changed anything, since the student may have
   // been deactivated by someone else after this page loaded (extension 3a).
-  const result = await deactivateStudent(student.id as number)
-  ElMessage.success(result.message)
+  try {
+    const result = await deactivateStudent(student.id as number)
+    ElMessage.success(result.message)
+  } catch {
+    // Refused or failed (for example the student was deleted after this page loaded); the request interceptor has
+    // already shown the error, so only the list needs refreshing
+  }
   loadStudents()
 }
 
