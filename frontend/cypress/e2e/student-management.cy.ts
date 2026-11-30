@@ -50,14 +50,39 @@ describe('Student management: deactivate a student', () => {
     cy.get('@deactivate.all').should('have.length', 1)
   })
 
+  it('does not undo a deactivation when an edit form opened before it is saved', () => {
+    // Regression for a /code-review finding: the edit form used to send back enabled=true for a student it loaded
+    // as active, and the student edit may re-enable, so saving a stale form silently reactivated her.
+    cy.contains('tr', 'j.moon@abc.edu').find('[data-cy=edit-student]').click()
+    cy.get('.el-dialog input').first().should('have.value', '6')
+
+    // Meanwhile Jerry is deactivated elsewhere (another instructor, another tab)
+    asAdmin((headers) => cy.request({ method: 'PATCH', url: `${api}/students/6/deactivate`, headers }))
+
+    // The stale form is saved, then the list reloads from the server
+    cy.get('.el-dialog').contains('button', 'Confirm').click()
+    cy.contains('Student updated successfully').should('be.visible')
+    cy.contains('tr', 'j.moon@abc.edu').should('contain', 'Disabled')
+  })
+
   after(() => {
-    // Leave Eric active for the next run, through the interim reactivation path (the student edit may re-enable).
-    // His team is not restored (BR-student-lifecycle); restart the backend to reseed Team1.
-    cy.request({ method: 'POST', url: `${api}/users/login`, auth: { username: 'b.wei@abc.edu', password: '123456' } }).then(({ body }) => {
-      const headers = { Authorization: `Bearer ${body.data.token}` }
-      cy.request({ url: `${api}/students/5`, headers }).then(({ body: found }) => {
-        cy.request({ method: 'PUT', url: `${api}/students/5`, headers, body: { ...found.data, enabled: true } })
-      })
-    })
+    // Leave Eric and Jerry active for the next run, through the interim reactivation path (the student edit may
+    // re-enable). Their team is not restored (BR-student-lifecycle); restart the backend to reseed Team1.
+    reEnable(5)
+    reEnable(6)
   })
 })
+
+function asAdmin(callback: (headers: Record<string, string>) => void) {
+  cy.request({ method: 'POST', url: `${api}/users/login`, auth: { username: 'b.wei@abc.edu', password: '123456' } }).then(({ body }) => {
+    callback({ Authorization: `Bearer ${body.data.token}` })
+  })
+}
+
+function reEnable(studentId: number) {
+  asAdmin((headers) => {
+    cy.request({ url: `${api}/students/${studentId}`, headers }).then(({ body: found }) => {
+      cy.request({ method: 'PUT', url: `${api}/students/${studentId}`, headers, body: { ...found.data, enabled: true } })
+    })
+  })
+}

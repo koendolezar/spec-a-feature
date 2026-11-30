@@ -119,7 +119,10 @@ async function updateExistingStudent() {
   const updatedStudent: Student = {
     id: studentBeingEdited.value.id,
     username: studentBeingEdited.value.username,
-    enabled: studentBeingEdited.value.enabled,
+    // Ask to enable only when this form showed the switch (the student was deactivated when it opened) and it was
+    // turned on. Echoing back "enabled" for a student loaded as active would re-enable her if someone deactivated
+    // her while this form was open.
+    enabled: !loadedAsEnabled.value && studentBeingEdited.value.enabled,
     firstName: studentBeingEdited.value.firstName,
     lastName: studentBeingEdited.value.lastName,
     email: studentBeingEdited.value.email

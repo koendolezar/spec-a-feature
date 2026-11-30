@@ -46,6 +46,7 @@
             circle
             plain
             type="primary"
+            data-cy="edit-student"
             @click.stop="showEditStudentDialog(row)"
           ></el-button>
           <el-button
