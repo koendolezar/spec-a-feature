@@ -11,7 +11,6 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
-import team.projectpulse.student.Student;
 import team.projectpulse.user.UserRepository;
 
 import java.util.Optional;
@@ -47,7 +46,7 @@ class ActiveAccountJwtAuthenticationConverterTest {
     @Test
     void testActiveAccountIsAuthenticatedWithItsTokenAuthorities() {
         // Given
-        given(this.userRepository.findById(4)).willReturn(Optional.of(student(true)));
+        given(this.userRepository.findEnabledById(4)).willReturn(Optional.of(true));
 
         // When
         AbstractAuthenticationToken authentication = this.converter.convert(token(4L));
@@ -59,7 +58,7 @@ class ActiveAccountJwtAuthenticationConverterTest {
     @Test
     void testDeactivatedAccountIsRefusedDespiteAValidToken() {
         // Given: the token was issued while she was active; the account has since been deactivated
-        given(this.userRepository.findById(4)).willReturn(Optional.of(student(false)));
+        given(this.userRepository.findEnabledById(4)).willReturn(Optional.of(false));
 
         // When and then
         assertThatThrownBy(() -> this.converter.convert(token(4L))).isInstanceOf(DisabledException.class);
@@ -68,7 +67,7 @@ class ActiveAccountJwtAuthenticationConverterTest {
     @Test
     void testAccountThatNoLongerExistsIsRefused() {
         // Given: a student who was deleted (UC-STU-delete-student) after her token was issued
-        given(this.userRepository.findById(4)).willReturn(Optional.empty());
+        given(this.userRepository.findEnabledById(4)).willReturn(Optional.empty());
 
         // When and then
         assertThatThrownBy(() -> this.converter.convert(token(4L))).isInstanceOf(DisabledException.class);
@@ -90,10 +89,6 @@ class ActiveAccountJwtAuthenticationConverterTest {
                 .claim("userId", userId)
                 .claim("authorities", "ROLE_student")
                 .build();
-    }
-
-    private static Student student(boolean enabled) {
-        return new Student("j.smith@abc.edu", "John", "Smith", "j.smith@abc.edu", "123456", enabled, "student");
     }
 
 }

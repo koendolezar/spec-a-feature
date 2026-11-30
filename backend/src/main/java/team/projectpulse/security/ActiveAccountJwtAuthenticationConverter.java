@@ -6,7 +6,7 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.stereotype.Component;
-import team.projectpulse.user.PeerEvaluationUser;
+import team.projectpulse.system.UserUtils;
 import team.projectpulse.user.UserRepository;
 
 /**
@@ -23,8 +23,8 @@ import team.projectpulse.user.UserRepository;
  * been checked and before any route rule is evaluated, so a refused request never reaches an
  * {@code AuthorizationManager} or a controller. The {@link DisabledException} it throws is an
  * {@code AuthenticationException}: the bearer-token filter hands it to the configured entry point, which routes it
- * through {@code ExceptionHandlerAdvice} as a 401. The trade-off is one primary-key lookup per authenticated request,
- * taken instead of keeping token-revocation state.
+ * through {@code ExceptionHandlerAdvice} as a 401. The trade-off is one scalar lookup of the enabled flag per
+ * authenticated request ({@code UserRepository.findEnabledById}), taken instead of keeping token-revocation state.
  *
  * <p>Authorities are still read from the token by the shared {@link JwtAuthenticationConverter}; this class only
  * decides whether the token may be used at all.
@@ -43,33 +43,12 @@ public class ActiveAccountJwtAuthenticationConverter implements Converter<Jwt, A
 
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
-        Integer userId = readUserId(jwt);
-        boolean active = userId != null && this.userRepository.findById(userId)
-                .map(PeerEvaluationUser::isEnabled)
-                .orElse(false);
+        Integer userId = UserUtils.readUserId(jwt);
+        boolean active = userId != null && this.userRepository.findEnabledById(userId).orElse(false);
         if (!active) {
             throw new DisabledException("This account is deactivated or no longer exists.");
         }
         return this.jwtAuthenticationConverter.convert(jwt);
-    }
-
-    /**
-     * The {@code userId} claim as {@code JwtProvider} wrote it. The decoder returns a JSON number as a
-     * {@code Long}, so any {@code Number} is accepted; anything else names no account and is refused.
-     */
-    private static Integer readUserId(Jwt jwt) {
-        Object claim = jwt.getClaim("userId");
-        if (claim instanceof Number number) {
-            return number.intValue();
-        }
-        if (claim instanceof String text) {
-            try {
-                return Integer.valueOf(text);
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        return null;
     }
 
 }

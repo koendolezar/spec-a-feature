@@ -29,13 +29,25 @@ public class UserUtils {
         Object principal = auth.getPrincipal();
         if (!(principal instanceof Jwt jwt)) return null;
 
+        return readUserId(jwt);
+    }
+
+    /**
+     * The {@code userId} claim as {@code JwtProvider} wrote it, or null when the token carries none that names an
+     * account. The one place the claim is parsed: both {@link #getUserId()} and the authentication step
+     * ({@code ActiveAccountJwtAuthenticationConverter}, which runs before the security context exists) use it, so they
+     * cannot disagree about who the caller is. The decoder returns a JSON number as a {@code Long}.
+     */
+    public static Integer readUserId(Jwt jwt) {
         Object claim = jwt.getClaim("userId");
-        if (claim == null) return null;
-
-        if (claim instanceof Integer i) return i;
-        if (claim instanceof Long l) return l.intValue();
-        if (claim instanceof String s) return Integer.valueOf(s);
-
+        if (claim instanceof Number number) return number.intValue();
+        if (claim instanceof String text) {
+            try {
+                return Integer.valueOf(text);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
         return null;
     }
 
