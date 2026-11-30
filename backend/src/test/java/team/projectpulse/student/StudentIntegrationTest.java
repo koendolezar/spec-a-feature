@@ -1,8 +1,15 @@
 package team.projectpulse.student;
 
+import jakarta.persistence.EntityManager;
 import tools.jackson.databind.json.JsonMapper;
 import team.projectpulse.AbstractIntegrationTest;
+import team.projectpulse.activity.ActivityRepository;
+import team.projectpulse.evaluation.PeerEvaluationRepository;
+import team.projectpulse.instructor.Instructor;
+import team.projectpulse.instructor.InstructorRepository;
+import team.projectpulse.section.Section;
 import team.projectpulse.system.StatusCode;
+import team.projectpulse.user.UserRepository;
 import org.hamcrest.Matchers;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +28,7 @@ import org.springframework.util.MultiValueMap;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -35,6 +43,24 @@ class StudentIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     JsonMapper jsonMapper;
+
+    @Autowired
+    StudentRepository studentRepository;
+
+    @Autowired
+    InstructorRepository instructorRepository;
+
+    @Autowired
+    UserRepository userRepository;
+
+    @Autowired
+    PeerEvaluationRepository evaluationRepository;
+
+    @Autowired
+    ActivityRepository activityRepository;
+
+    @Autowired
+    EntityManager entityManager;
 
     String adminToken;
 
@@ -286,6 +312,161 @@ class StudentIntegrationTest extends AbstractIntegrationTest {
 //                .andExpect(jsonPath("$.message").value("No permission."))
 //                .andExpect(jsonPath("$.data").value("Access Denied"));
 //    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // UC-STU-deactivate-student. Seed data: John (4), Eric (5) and Jerry (6) are on Team1 in course section 2023-2024
+    // of COSC 40993, whose course admin is Bingyang (b.wei) and to which Bingyang and Bill (b.gates) are assigned.
+    // Tim (t.cook) is the course admin of a different course (EE 30323), where Jana is on Team4.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void testCourseAdminDeactivatesStudentOnTeam() throws Exception {
+        // Given: Eric is active, on Team1, with two weekly activity reports and three peer evaluations of him in 2023-W31
+        long ericsActivitiesBefore = activitiesOf(5);
+        int ericsW31EvaluationsBefore = this.evaluationRepository.findByWeekAndEvaluateeId("2023-W31", 5).size();
+        assertThat(ericsActivitiesBefore).isEqualTo(2);
+        assertThat(ericsW31EvaluationsBefore).isEqualTo(3);
+
+        // When and then: main success scenario, step 6
+        deactivate(5, this.adminToken)
+                .andExpect(jsonPath("$.flag").value(true))
+                .andExpect(jsonPath("$.code").value(StatusCode.SUCCESS))
+                .andExpect(jsonPath("$.message").value("Deactivate student successfully"))
+                .andExpect(jsonPath("$.data.id").value(5))
+                .andExpect(jsonPath("$.data.enabled").value(false))
+                .andExpect(jsonPath("$.data.teamId").doesNotExist());
+
+        // POST-1 and POST-2, read back from the database: deactivated, off Team1, submitted work retained
+        Student eric = reload(5);
+        assertThat(eric.isEnabled()).isFalse();
+        assertThat(eric.getTeam()).isNull();
+        assertThat(this.studentRepository.findByTeamTeamId(1)).extracting(Student::getId).containsExactlyInAnyOrder(4, 6);
+        assertThat(activitiesOf(5)).isEqualTo(ericsActivitiesBefore);
+        assertThat(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W31", 5)).hasSize(ericsW31EvaluationsBefore);
+    }
+
+    @Test
+    void testAssignedInstructorDeactivatesStudent() throws Exception {
+        // Bill is assigned to John's course section but is not a course admin (BR-student-lifecycle)
+        deactivate(4, this.instructorBillToken)
+                .andExpect(jsonPath("$.flag").value(true))
+                .andExpect(jsonPath("$.message").value("Deactivate student successfully"));
+
+        assertThat(reload(4).isEnabled()).isFalse();
+    }
+
+    @Test
+    void testOwningCourseAdminNotAssignedToSectionDeactivatesStudent() throws Exception {
+        // Given: Bingyang owns Jerry's course but is taken off Jerry's course section, so only course ownership admits her
+        Section jerrysSection = this.studentRepository.findById(6).orElseThrow().getSection();
+        Instructor bingyang = this.instructorRepository.findById(1).orElseThrow();
+        jerrysSection.getInstructors().remove(bingyang);
+        bingyang.getSections().remove(jerrysSection);
+        this.entityManager.flush();
+        assertThat(jerrysSection.getCourse().getCourseAdmin().getId()).isEqualTo(1);
+        assertThat(jerrysSection.getInstructors()).extracting(Instructor::getId).doesNotContain(1);
+
+        // When and then
+        deactivate(6, this.adminToken)
+                .andExpect(jsonPath("$.flag").value(true))
+                .andExpect(jsonPath("$.message").value("Deactivate student successfully"));
+
+        assertThat(reload(6).isEnabled()).isFalse();
+    }
+
+    @Test
+    void testNonOwningCourseAdminCannotDeactivateStudent() throws Exception {
+        // Extension 1a: Tim is a course admin, but of another course, and is not assigned to John's course section
+        deactivate(4, this.adminTimToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
+        assertUnchanged(4, 1);
+    }
+
+    @Test
+    void testUnassignedInstructorCannotDeactivateStudent() throws Exception {
+        // Extension 1a: Bill is an instructor, but not assigned to Jana's course section
+        Integer janaId = this.userRepository.findByEmail("j.norton@abc.edu").orElseThrow().getId();
+        Integer team4Id = this.studentRepository.findById(janaId).orElseThrow().getTeam().getTeamId();
+
+        deactivate(janaId, this.instructorBillToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
+        assertUnchanged(janaId, team4Id);
+    }
+
+    @Test
+    void testStudentCannotDeactivateHerself() throws Exception {
+        // Extension 1a: an attempt to deactivate one's own student account
+        deactivate(4, this.studentJohnToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
+        assertUnchanged(4, 1);
+    }
+
+    @Test
+    void testStudentCannotDeactivateTeammate() throws Exception {
+        // Extension 1a: a student is neither a course admin nor an instructor
+        deactivate(5, this.studentJohnToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
+        assertUnchanged(5, 1);
+    }
+
+    @Test
+    void testDeactivateUnknownStudentIsDenied() throws Exception {
+        // The route rule fails closed: an id that names no student is refused like one that belongs to someone else
+        deactivate(9999, this.adminToken).andExpect(jsonPath("$.code").value(StatusCode.FORBIDDEN));
+    }
+
+    @Test
+    void testDeactivateAlreadyDeactivatedStudent() throws Exception {
+        // Given
+        deactivate(5, this.adminToken).andExpect(jsonPath("$.message").value("Deactivate student successfully"));
+
+        // When and then: extension 3a, the system says so and makes no change
+        deactivate(5, this.adminToken)
+                .andExpect(jsonPath("$.flag").value(true))
+                .andExpect(jsonPath("$.code").value(StatusCode.SUCCESS))
+                .andExpect(jsonPath("$.message").value("Student is already deactivated"))
+                .andExpect(jsonPath("$.data.enabled").value(false));
+    }
+
+    @Test
+    void testDeactivatedStudentsPreviouslyIssuedTokenIsRefused() throws Exception {
+        // Given: John logged in (setUp) and can read his own record with that token
+        this.mockMvc.perform(get(this.baseUrl + "/students/4").header(HttpHeaders.AUTHORIZATION, this.studentJohnToken))
+                .andExpect(jsonPath("$.flag").value(true));
+
+        // When: he is deactivated while that token is still unexpired
+        deactivate(4, this.adminToken).andExpect(jsonPath("$.flag").value(true));
+
+        // Then: FR-SEC-active-account, the same token is refused at authentication, before any route rule or controller
+        this.mockMvc.perform(get(this.baseUrl + "/students/4").header(HttpHeaders.AUTHORIZATION, this.studentJohnToken))
+                .andExpect(jsonPath("$.flag").value(false))
+                .andExpect(jsonPath("$.code").value(StatusCode.UNAUTHORIZED))
+                .andExpect(jsonPath("$.message").value("User account is abnormal."));
+
+        // And a fresh login with his valid password is refused too
+        this.mockMvc.perform(post(this.baseUrl + "/users/login").with(httpBasic("j.smith@abc.edu", "123456")))
+                .andExpect(jsonPath("$.flag").value(false))
+                .andExpect(jsonPath("$.code").value(StatusCode.UNAUTHORIZED));
+    }
+
+    private ResultActions deactivate(Integer studentId, String token) throws Exception {
+        return this.mockMvc.perform(patch(this.baseUrl + "/students/" + studentId + "/deactivate")
+                .accept(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, token));
+    }
+
+    /** Re-reads the student from the database rather than from this transaction's persistence context. */
+    private Student reload(Integer studentId) {
+        this.entityManager.flush();
+        this.entityManager.clear();
+        return this.studentRepository.findById(studentId).orElseThrow();
+    }
+
+    private void assertUnchanged(Integer studentId, Integer teamId) {
+        Student student = reload(studentId);
+        assertThat(student.isEnabled()).isTrue();
+        assertThat(student.getTeam().getTeamId()).isEqualTo(teamId);
+    }
+
+    private long activitiesOf(Integer studentId) {
+        return this.activityRepository.findAll().stream().filter(activity -> activity.getStudent().getId().equals(studentId)).count();
+    }
 
     @Test
     void testStudentJohnFindStudentsInOwnTeam() throws Exception {

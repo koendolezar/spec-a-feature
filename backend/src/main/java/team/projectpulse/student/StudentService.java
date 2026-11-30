@@ -3,6 +3,7 @@ package team.projectpulse.student;
 import team.projectpulse.section.Section;
 import team.projectpulse.section.SectionRepository;
 import team.projectpulse.system.UserUtils;
+import team.projectpulse.team.Team;
 import team.projectpulse.system.exception.ObjectNotFoundException;
 import team.projectpulse.user.userinvitation.UserInvitationService;
 import jakarta.transaction.Transactional;
@@ -123,6 +124,34 @@ public class StudentService {
         }
 
         return this.studentRepository.save(oldStudent);
+    }
+
+    /**
+     * Deactivates a student (UC-STU-deactivate-student, step 6): her account is disabled and she is removed from any
+     * team she is assigned to, in one transaction (BR-student-lifecycle). Her weekly activity reports and peer
+     * evaluations are not touched; this is not deletion. Removing her from her team is the lifecycle side effect
+     * BR-team-admin-only distinguishes from a manual team-member removal.
+     *
+     * <p>Idempotent: a student who is already deactivated is returned unchanged (extension 3a). That includes leaving
+     * her team assignment as it is, since the use case says a repeated request makes no change.
+     *
+     * <p>Who may call this is decided by the route rule ({@code StudentLifecycleAuthorizationManager}) before this
+     * method runs, so a refused caller never reaches it (extension 1a).
+     */
+    public StudentDeactivation deactivateStudent(Integer studentId) {
+        Student student = this.studentRepository.findById(studentId)
+                .orElseThrow(() -> new ObjectNotFoundException("student", studentId));
+
+        if (!student.isEnabled()) {
+            return new StudentDeactivation(student, false);
+        }
+
+        student.setEnabled(false);
+        Team team = student.getTeam();
+        if (team != null) {
+            team.removeStudent(student);
+        }
+        return new StudentDeactivation(this.studentRepository.save(student), true);
     }
 
     public void deleteStudent(Integer studentId) {

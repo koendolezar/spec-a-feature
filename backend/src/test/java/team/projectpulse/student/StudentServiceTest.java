@@ -5,6 +5,7 @@ import team.projectpulse.instructor.Instructor;
 import team.projectpulse.section.Section;
 import team.projectpulse.section.SectionRepository;
 import team.projectpulse.system.UserUtils;
+import team.projectpulse.team.Team;
 import team.projectpulse.user.MyUserPrincipal;
 import team.projectpulse.user.userinvitation.UserInvitationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -175,6 +176,48 @@ class StudentServiceTest {
         assertThat(result.getEmail()).isEqualTo(update.getEmail());
 //        assertThat(result.getRoles()).isEqualTo(update.getRoles());
         assertThat(result.isEnabled()).isEqualTo(update.isEnabled());
+    }
+
+    @Test
+    void testDeactivateActiveStudentOnTeam() {
+        // Given: UC-STU-deactivate-student, main success scenario step 6 and POST-1/POST-2
+        Student john = this.students.get(0);
+        Team team = new Team("Team1", "Team 1 description", "https://www.team1.com");
+        team.addStudent(john);
+        team.addStudent(this.students.get(1));
+        given(this.studentRepository.findById(1)).willReturn(Optional.of(john));
+        given(this.studentRepository.save(john)).willReturn(john);
+
+        // When
+        StudentDeactivation result = this.studentService.deactivateStudent(1);
+
+        // Then
+        assertThat(result.changed()).isTrue();
+        assertThat(result.student().isEnabled()).isFalse();
+        assertThat(result.student().getTeam()).isNull();
+        assertThat(team.getStudents()).containsExactly(this.students.get(1));
+        verify(this.studentRepository, times(1)).save(john);
+        verify(this.studentRepository, never()).deleteById(any());
+    }
+
+    @Test
+    void testDeactivateAlreadyDeactivatedStudentMakesNoChange() {
+        // Given: extension 3a. This student's account was disabled while she stayed on her team (the old Status
+        // switch did that), which makes "no change" observable: the team assignment must survive the repeat request.
+        Student john = this.students.get(0);
+        john.setEnabled(false);
+        Team team = new Team("Team1", "Team 1 description", "https://www.team1.com");
+        team.addStudent(john);
+        given(this.studentRepository.findById(1)).willReturn(Optional.of(john));
+
+        // When
+        StudentDeactivation result = this.studentService.deactivateStudent(1);
+
+        // Then
+        assertThat(result.changed()).isFalse();
+        assertThat(result.student().isEnabled()).isFalse();
+        assertThat(result.student().getTeam()).isSameAs(team);
+        verify(this.studentRepository, never()).save(any(Student.class));
     }
 
     @Test

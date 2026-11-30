@@ -133,6 +133,7 @@ No schema change or migration. The existing `Student.enabled` field and optional
 | Student is already deactivated | `StudentServiceTest` | Operation reports the existing state and makes no change. |
 | Actor cancels at the confirmation warning | Cypress student-management flow | No request is sent and no state changes. |
 | Student uses a previously issued JWT after deactivation | `StudentIntegrationTest` | A protected request is denied before reaching its controller. |
+| A former teammate submits a peer evaluation of the deactivated student | `EvaluationIntegrationTest` | Refused: she is no longer on the evaluator's team. |
 | Peer-evaluation reports after team removal | `EvaluationServiceTest` | Historical rows appear only for weeks with saved evaluations; the student is absent from missing-submission lists. |
 | Weekly reminders after deactivation or team removal | `WeeklyReminderSchedulerTest` | No reminder is sent to the inactive or unteamed student. |
 | Generic student update tries to disable an active student | `StudentServiceTest` | The lifecycle flag is unchanged. |
