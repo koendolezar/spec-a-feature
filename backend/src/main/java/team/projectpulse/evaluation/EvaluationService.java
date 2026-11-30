@@ -265,7 +265,17 @@ public class EvaluationService {
 
         List<String> weeks = getWeeksBetween(startWeek, endWeek);
 
-        List<PeerEvaluationAverage> peerEvaluationAverages = weeks.stream().map(week -> getPeerEvaluationAverage(week, student)).collect(Collectors.toList());
+        // BR-non-submitter-status, as in the section report: a student who is active and on a team gets a row for every
+        // week in the range. Anyone else (deactivated, or not on a team) gets a row only for a week with saved
+        // evaluations of her, so the weeks after she left do not read as weeks in which she scored zero.
+        boolean owesEvaluations = student.isActiveOnTeam();
+        List<PeerEvaluationAverage> peerEvaluationAverages = new ArrayList<>();
+        for (String week : weeks) {
+            List<PeerEvaluation> evaluationsOfStudent = this.evaluationRepository.findByWeekAndEvaluateeId(week, student.getId());
+            if (owesEvaluations || !evaluationsOfStudent.isEmpty()) {
+                peerEvaluationAverages.add(summarizeEvaluations(week, student, evaluationsOfStudent));
+            }
+        }
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 

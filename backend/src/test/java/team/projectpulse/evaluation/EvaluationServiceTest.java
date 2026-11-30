@@ -652,6 +652,36 @@ class EvaluationServiceTest {
     }
 
     @Test
+    void testStudentReportKeepsOnlyWeeksWithSavedEvaluationsForADeactivatedStudent() {
+        // Given
+        // UC-EVA-student-evaluation-report and BR-non-submitter-status: for a deactivated student, historical results
+        // are included only for weeks with saved evaluations. Eric was evaluated in 2023-W31 and W32, then deactivated
+        // (account disabled, taken off Team1); nobody evaluated him in W33.
+        this.eric.setEnabled(false);
+        this.eric.getTeam().removeStudent(this.eric);
+        given(this.studentRepository.findById(4)).willReturn(Optional.of(this.eric));
+        given(this.evaluationRepository.findByWeekAndEvaluateeId(anyString(), anyInt())).willReturn(List.of());
+        given(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W31", 4)).willReturn(this.ericsW31Evaluations);
+        given(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W32", 4)).willReturn(this.ericsW32Evaluations);
+
+        Instructor instructor = new Instructor();
+        instructor.setRoles("instructor");
+        MyUserPrincipal myUserPrincipal = new MyUserPrincipal(instructor);
+        SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
+        securityContext.setAuthentication(new UsernamePasswordAuthenticationToken(myUserPrincipal, null, myUserPrincipal.getAuthorities()));
+        SecurityContextHolder.setContext(securityContext);
+
+        // When
+        List<PeerEvaluationAverage> peerEvaluationAverages = this.evaluationService.generateEvaluationSummariesForStudent(4, "2023-W31", "2023-W33");
+
+        // Then: W31 and W32 keep their results (testGenerateEvaluationSummariesForStudent shows the same 50.0 and 41.66
+        // while he was active); W33 has no row instead of a zero
+        assertThat(peerEvaluationAverages).extracting(PeerEvaluationAverage::getWeek).containsExactly("2023-W31", "2023-W32");
+        assertThat(peerEvaluationAverages.get(0).getAverageTotalScore()).isCloseTo(50.0, within(0.01));
+        assertThat(peerEvaluationAverages.get(1).getAverageTotalScore()).isCloseTo(41.66, within(0.01));
+    }
+
+    @Test
     void testGenerateWeeklyPeerEvaluationSummaryForStudent() {
         // Given
         given(this.studentRepository.findById(4)).willReturn(Optional.of(this.eric));
