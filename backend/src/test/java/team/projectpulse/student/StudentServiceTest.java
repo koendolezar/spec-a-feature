@@ -235,12 +235,8 @@ class StudentServiceTest {
     }
 
     private void actAsInstructor() {
-        Instructor instructor = new Instructor();
-        instructor.setRoles("instructor");
-        MyUserPrincipal myUserPrincipal = new MyUserPrincipal(instructor);
-        SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
-        securityContext.setAuthentication(new UsernamePasswordAuthenticationToken(myUserPrincipal, null, myUserPrincipal.getAuthorities()));
-        SecurityContextHolder.setContext(securityContext);
+        // Lenient: an update that does not ask to enable never needs to consult the caller's role
+        lenient().when(this.userUtils.hasRole("ROLE_instructor")).thenReturn(true);
     }
 
     @Test

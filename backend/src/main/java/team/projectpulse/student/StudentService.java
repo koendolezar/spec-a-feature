@@ -10,8 +10,6 @@ import jakarta.transaction.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -115,13 +113,11 @@ public class StudentService {
         oldStudent.setLastName(update.getLastName());
         oldStudent.setEmail(update.getEmail());
 
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-
         // An instructor may re-enable a deactivated student here, the interim reactivation path until
         // UC-STU-reactivate-student is built (docs/design/stu.md), but never disable one: deactivation goes only through
         // deactivateStudent, which also takes her off her team (BR-student-lifecycle). Re-enabling does not give
         // her former team back.
-        if (update.isEnabled() && authentication.getAuthorities().stream().anyMatch(grantedAuthority -> grantedAuthority.getAuthority().equals("ROLE_instructor"))) {
+        if (update.isEnabled() && this.userUtils.hasRole("ROLE_instructor")) {
             oldStudent.setEnabled(true);
         }
 
