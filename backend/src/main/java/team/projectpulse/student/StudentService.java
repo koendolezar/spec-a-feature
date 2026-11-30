@@ -3,14 +3,13 @@ package team.projectpulse.student;
 import team.projectpulse.section.Section;
 import team.projectpulse.section.SectionRepository;
 import team.projectpulse.system.UserUtils;
+import team.projectpulse.team.Team;
 import team.projectpulse.system.exception.ObjectNotFoundException;
 import team.projectpulse.user.userinvitation.UserInvitationService;
 import jakarta.transaction.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -114,15 +113,43 @@ public class StudentService {
         oldStudent.setLastName(update.getLastName());
         oldStudent.setEmail(update.getEmail());
 
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-
-        // If the user is an admin, then the user can update all the fields
-        if (authentication.getAuthorities().stream().anyMatch(grantedAuthority -> grantedAuthority.getAuthority().equals("ROLE_instructor"))) {
-            oldStudent.setEnabled(update.isEnabled());
-//            oldStudent.setRoles(update.getRoles());
+        // An instructor may re-enable a deactivated student here, the interim reactivation path until
+        // UC-STU-reactivate-student is built (docs/design/stu.md), but never disable one: deactivation goes only through
+        // deactivateStudent, which also takes her off her team (BR-student-lifecycle). Re-enabling does not give
+        // her former team back.
+        if (update.isEnabled() && this.userUtils.hasRole("ROLE_instructor")) {
+            oldStudent.setEnabled(true);
         }
 
         return this.studentRepository.save(oldStudent);
+    }
+
+    /**
+     * Deactivates a student (UC-STU-deactivate-student, step 6): her account is disabled and she is removed from any
+     * team she is assigned to, in one transaction (BR-student-lifecycle). Her weekly activity reports and peer
+     * evaluations are not touched; this is not deletion. Removing her from her team is the lifecycle side effect
+     * BR-team-admin-only distinguishes from a manual team-member removal.
+     *
+     * <p>Idempotent: a student who is already deactivated is returned unchanged (extension 3a). That includes leaving
+     * her team assignment as it is, since the use case says a repeated request makes no change.
+     *
+     * <p>Who may call this is decided by the route rule ({@code StudentLifecycleAuthorizationManager}) before this
+     * method runs, so a refused caller never reaches it (extension 1a).
+     */
+    public StudentDeactivation deactivateStudent(Integer studentId) {
+        Student student = this.studentRepository.findById(studentId)
+                .orElseThrow(() -> new ObjectNotFoundException("student", studentId));
+
+        if (!student.isEnabled()) {
+            return new StudentDeactivation(student, false);
+        }
+
+        student.setEnabled(false);
+        Team team = student.getTeam();
+        if (team != null) {
+            team.removeStudent(student);
+        }
+        return new StudentDeactivation(this.studentRepository.save(student), true);
     }
 
     public void deleteStudent(Integer studentId) {

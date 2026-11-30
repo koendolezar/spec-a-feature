@@ -12,10 +12,11 @@ Student deactivation extends the existing `student` bounded context in the share
 
 | Component | Status | Responsibility |
 |---|---|---|
-| [Students.vue](../../frontend/src/pages/students/Students.vue), [EditStudentForm.vue](../../frontend/src/pages/students/EditStudentForm.vue), [student API](../../frontend/src/apis/student/index.ts) | Reused and extended | Expose a dedicated confirmation action; ordinary student edits no longer change `enabled`. |
+| [Students.vue](../../frontend/src/pages/students/Students.vue), [EditStudentForm.vue](../../frontend/src/pages/students/EditStudentForm.vue), [student API](../../frontend/src/apis/student/index.ts) | Reused and extended | Expose a dedicated confirmation action; ordinary student edits can no longer disable a student. |
 | [StudentController.java](../../backend/src/main/java/team/projectpulse/student/StudentController.java) | Reused and extended | Add `PATCH /students/{studentId}/deactivate`. |
-| [StudentService.java](../../backend/src/main/java/team/projectpulse/student/StudentService.java) | Reused and extended | Perform the idempotent lifecycle change in the existing transaction boundary. |
-| [StudentRepository.java](../../backend/src/main/java/team/projectpulse/student/StudentRepository.java), [Student.java](../../backend/src/main/java/team/projectpulse/student/Student.java), [Team.java](../../backend/src/main/java/team/projectpulse/team/Team.java) | Reused | Persist the existing enabled flag and clear the team association through `Team.removeStudent`. |
+| [StudentService.java](../../backend/src/main/java/team/projectpulse/student/StudentService.java), [StudentDeactivation.java](../../backend/src/main/java/team/projectpulse/student/StudentDeactivation.java) | Reused and extended; record new | Perform the idempotent lifecycle change in the existing transaction boundary; return the student and whether this request changed her, so the controller can report extension 3a. |
+| [StudentRepository.java](../../backend/src/main/java/team/projectpulse/student/StudentRepository.java), [Team.java](../../backend/src/main/java/team/projectpulse/team/Team.java) | Reused | Persist the existing enabled flag and clear the team association through `Team.removeStudent`. |
+| [Student.java](../../backend/src/main/java/team/projectpulse/student/Student.java) | Reused and extended | `isActiveOnTeam()` states BR-non-submitter-status once (active account and assigned to a team) for the report and the reminders. |
 | [StudentLifecycleAuthorizationManager.java](../../backend/src/main/java/team/projectpulse/security/authorizationmanagers/StudentLifecycleAuthorizationManager.java) | New | Authorize only the owning course admin or an instructor assigned to the student's course section; reject self-deactivation. |
 | [StudentSecurityService.java](../../backend/src/main/java/team/projectpulse/student/StudentSecurityService.java), [SecurityConfiguration.java](../../backend/src/main/java/team/projectpulse/security/SecurityConfiguration.java) | Reused and extended | Resolve lifecycle authorization and bind it to the dedicated route. |
 | `ActiveAccountJwtAuthenticationConverter` in `security/` | New | Reload the JWT subject's persisted user status during each bearer-token authentication. |
@@ -36,17 +37,22 @@ classDiagram
     class UserRepository
     class EvaluationService
     class WeeklyReminderScheduler
+    class SectionService
+    class StudentDeactivation
 
     StudentsVue --> StudentApi : deactivate action
     StudentApi --> StudentController : PATCH
     StudentController --> StudentService
+    StudentService ..> StudentDeactivation : returns
     StudentLifecycleAuthorizationManager --> StudentSecurityService
     StudentService --> StudentRepository
     StudentService --> Team : remove student
     StudentRepository --> Student
     ActiveAccountJwtAuthenticationConverter --> UserRepository : current enabled status
     EvaluationService --> StudentRepository
-    WeeklyReminderScheduler --> StudentRepository
+    EvaluationService ..> Student : isActiveOnTeam
+    WeeklyReminderScheduler --> SectionService : sections with students
+    WeeklyReminderScheduler ..> Student : isActiveOnTeam
 ```
 
 ## Sequence
@@ -115,7 +121,7 @@ sequenceDiagram
 
 - The route-specific authorization permits the course admin who owns the student's course or an instructor assigned to the student's course section. The ordinary user-ownership rule is not reused because it does not express this lifecycle permission; the student may not deactivate herself.
 - The service changes `enabled` and clears team membership atomically. It does not delete the student, weekly activity reports, or saved peer evaluations. Reactivation remains out of scope and does not restore a former team assignment.
-- Generic student editing must not toggle `enabled`; the dedicated route is the only deactivation path.
+- Generic student editing must not disable a student; the dedicated route is the only deactivation path. Until UC-STU-reactivate-student is built, generic editing may still re-enable a deactivated student, which was the only in-app reactivation path before this design; it does not restore her former team. *(Amended during `/implement`: the approved design ignored `enabled` in both directions, which would have removed that path with nothing to replace it.)*
 - JWT account status is checked during every bearer-token authentication. This uses the existing stateless resource-server path and closes the stale-token access gap without introducing token revocation state; the trade-off is one persisted-user lookup per authenticated request.
 - Peer-evaluation reports retain a former teammate only for weeks with saved evaluations and omit her from missing-submission lists. Weekly reminders include only active students currently assigned to a team.
 
@@ -129,11 +135,14 @@ No schema change or migration. The existing `Student.enabled` field and optional
 |---|---|---|
 | Active student deactivated by her course admin or assigned instructor | `StudentIntegrationTest` | Account becomes disabled; team membership is cleared; saved work remains. |
 | Owning course admin is not assigned to the student's course section | `StudentIntegrationTest` | Deactivation is permitted. |
-| Unassigned instructor, non-owning course admin, or student self-deactivation | `StudentIntegrationTest` | Request is denied and neither account nor team state changes. |
+| Unassigned instructor, non-owning course admin, or student self-deactivation | `StudentIntegrationTest`, `StudentSecurityServiceTest` (the self-check alone) | Request is denied and neither account nor team state changes. |
 | Student is already deactivated | `StudentServiceTest` | Operation reports the existing state and makes no change. |
 | Actor cancels at the confirmation warning | Cypress student-management flow | No request is sent and no state changes. |
 | Student uses a previously issued JWT after deactivation | `StudentIntegrationTest` | A protected request is denied before reaching its controller. |
+| A former teammate submits a peer evaluation of the deactivated student | `EvaluationIntegrationTest` | Refused: she is no longer on the evaluator's team. |
 | Peer-evaluation reports after team removal | `EvaluationServiceTest` | Historical rows appear only for weeks with saved evaluations; the student is absent from missing-submission lists. |
 | Weekly reminders after deactivation or team removal | `WeeklyReminderSchedulerTest` | No reminder is sent to the inactive or unteamed student. |
-| Generic student update includes a changed `enabled` value | `StudentServiceTest` | The lifecycle flag is unchanged. |
+| Generic student update tries to disable an active student | `StudentServiceTest` | The lifecycle flag is unchanged. |
+| Generic student update re-enables a deactivated student (interim reactivation path) | `StudentServiceTest` | The account becomes active; the student stays off any team. |
+| An edit form opened before the student was deactivated is saved afterwards | Cypress student-management flow | The student stays deactivated: the form asks to enable only when it showed the switch. |
 

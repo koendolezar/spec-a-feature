@@ -75,8 +75,12 @@ public class WeeklyReminderScheduler {
 
                 String sharedBody = buildSharedBody(section.getSectionName(), warTime, peerTime);
 
+                // BR-non-submitter-status: only a student whose account is active and who is on a team owes this
+                // week's submissions, so a deactivated or unteamed student is not reminded.
+                List<Student> recipients = section.getStudents().stream().filter(Student::isActiveOnTeam).toList();
+
                 int sent = 0;
-                for (Student student : section.getStudents()) {
+                for (Student student : recipients) {
                     String html = "Hello %s,<br><br>%s".formatted(student.getFirstName(), sharedBody);
                     try {
                         this.emailService.sendReminderEmail(student.getEmail(), "ProjectPulse Submission Reminder", html);
@@ -85,7 +89,7 @@ public class WeeklyReminderScheduler {
                         LOGGER.error("Could not send the weekly reminder to {} in section {}", student.getEmail(), section.getSectionName(), e);
                     }
                 }
-                LOGGER.info("Sent {} of {} weekly reminders for section {}", sent, section.getStudents().size(), section.getSectionName());
+                LOGGER.info("Sent {} of {} weekly reminders for section {}", sent, recipients.size(), section.getSectionName());
             } catch (RuntimeException e) {
                 LOGGER.error("Could not send the weekly reminders for section {}", sectionName, e);
             }

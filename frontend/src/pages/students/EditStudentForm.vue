@@ -14,13 +14,20 @@
       <el-input v-model="studentBeingEdited.username"></el-input>
     </el-form-item>
     <el-form-item label="Status:" prop="enabled">
+      <!-- A deactivated student can be re-enabled here until UC-STU-reactivate-student is built. An active
+           student is deactivated only through the Deactivate action in the student list, which warns first. -->
       <el-switch
+        v-if="!loadedAsEnabled"
         v-model="studentBeingEdited.enabled"
         inline-prompt
         active-text="Enabled"
         inactive-text="Disabled"
         style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"
       />
+      <template v-else>
+        <el-tag type="success">Enabled</el-tag>
+        <span class="status-hint">To deactivate, use Deactivate in the student list.</span>
+      </template>
     </el-form-item>
     <el-form-item label="First Name:" prop="firstName">
       <el-input v-model="studentBeingEdited.firstName"></el-input>
@@ -63,6 +70,7 @@ const studentBeingEdited = ref<Student>({
 })
 
 const studentForm = ref<FormInstance>() // Form reference
+const loadedAsEnabled = ref<boolean>(true) // Status when the form opened; only a deactivated student gets the switch
 
 // Validation rules
 const rules = {
@@ -94,6 +102,7 @@ async function loadStudent(studentId: number) {
   studentBeingEdited.value.id = result.data.id as number
   studentBeingEdited.value.username = result.data.username
   studentBeingEdited.value.enabled = result.data.enabled
+  loadedAsEnabled.value = result.data.enabled === true
   studentBeingEdited.value.firstName = result.data.firstName
   studentBeingEdited.value.lastName = result.data.lastName
   studentBeingEdited.value.email = result.data.email
@@ -110,7 +119,10 @@ async function updateExistingStudent() {
   const updatedStudent: Student = {
     id: studentBeingEdited.value.id,
     username: studentBeingEdited.value.username,
-    enabled: studentBeingEdited.value.enabled,
+    // Ask to enable only when this form showed the switch (the student was deactivated when it opened) and it was
+    // turned on. Echoing back "enabled" for a student loaded as active would re-enable her if someone deactivated
+    // her while this form was open.
+    enabled: !loadedAsEnabled.value && studentBeingEdited.value.enabled,
     firstName: studentBeingEdited.value.firstName,
     lastName: studentBeingEdited.value.lastName,
     email: studentBeingEdited.value.email
@@ -124,4 +136,10 @@ async function updateExistingStudent() {
 }
 </script>
 
-<style scoped lang="scss"></style>
+<style scoped lang="scss">
+.status-hint {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+</style>

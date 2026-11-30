@@ -139,6 +139,36 @@ public class EvaluationIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void testTeammateCannotEvaluateDeactivatedStudent() throws Exception {
+        // Given: Eric is deactivated (UC-STU-deactivate-student), which takes him off Team1 (POST-2, BR-student-lifecycle)
+        this.mockMvc.perform(patch(this.baseUrl + "/students/5/deactivate").accept(MediaType.APPLICATION_JSON).header(HttpHeaders.AUTHORIZATION, this.adminBingyangToken))
+                .andExpect(jsonPath("$.flag").value(true));
+
+        List<RatingDto> ratingDtos = List.of(
+                new RatingDto(null, 1, 4.0),
+                new RatingDto(null, 2, 9.0),
+                new RatingDto(null, 3, 7.0),
+                new RatingDto(null, 4, 10.0),
+                new RatingDto(null, 5, 5.0),
+                new RatingDto(null, 6, 6.0)
+        );
+        LocalDate fixedDate = LocalDate.of(2023, 9, 15);
+        Clock fixedClock = Clock.fixed(fixedDate.atStartOfDay(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+        given(this.clock.instant()).willReturn(fixedClock.instant());
+        given(this.clock.getZone()).willReturn(fixedClock.getZone());
+
+        // When and then: the exact evaluation testStudentJohnAddEvaluation shows John submitting successfully is now
+        // refused, because Eric is no longer his teammate (BR-team-assignment-required's same-team condition)
+        PeerEvaluationDto peerEvaluationDto = new PeerEvaluationDto(null, "2023-W36", 4, "John Smith", 5, "Eric Hudson", ratingDtos, 41.0, "Good job", "Keep it up", null, null);
+        String json = this.jsonMapper.writeValueAsString(peerEvaluationDto);
+
+        this.mockMvc.perform(post(this.baseUrl + "/evaluations").contentType(MediaType.APPLICATION_JSON).content(json).accept(MediaType.APPLICATION_JSON).header(HttpHeaders.AUTHORIZATION, this.studentJohnToken))
+                .andExpect(jsonPath("$.flag").value(false))
+                .andExpect(jsonPath("$.code").value(StatusCode.INVALID_ARGUMENT))
+                .andExpect(jsonPath("$.message").value("The evaluator and evaluatee must be on the same team."));
+    }
+
+    @Test
     void testStudentJohnAddEvaluationNotInActiveWeeks() throws Exception {
         List<RatingDto> ratingDtos = List.of(
                 new RatingDto(null, 1, 4.0),
@@ -524,22 +554,20 @@ public class EvaluationIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("A student on no team reads her own summaries and gets empty ones, not an error")
+    @DisplayName("A student on no team reads her own summaries and gets an empty report, not an error")
     void testStudentTracyWithNoTeamGeneratesOwnWeeklyPeerEvaluationSummaries() throws Exception {
         MultiValueMap<String, String> requestParams = new LinkedMultiValueMap<>();
         requestParams.add("startWeek", "2023-W31");
         requestParams.add("endWeek", "2023-W32");
 
-        // Tracy has never been on a team, so no one has evaluated her: every week is an empty summary with no team
-        // name. This used to be a 500 on her own My Peer Evaluations page, from dereferencing her absent team.
+        // Tracy has never been on a team, so no one has evaluated her. This used to be a 500 on her own My Peer
+        // Evaluations page, from dereferencing her absent team; BR-team-assignment-required says she reads an empty
+        // report rather than a refusal. Since BR-non-submitter-status, a student who is not active on a team has rows
+        // only for weeks with saved evaluations, so the report is an empty list (it used to be one zero row per week).
         this.mockMvc.perform(get(this.baseUrl + "/evaluations/students/15").params(requestParams).accept(MediaType.APPLICATION_JSON).header(HttpHeaders.AUTHORIZATION, this.studentTracyToken))
                 .andExpect(jsonPath("$.flag").value(true))
                 .andExpect(jsonPath("$.code").value(StatusCode.SUCCESS))
-                .andExpect(jsonPath("$.data", Matchers.hasSize(2)))
-                .andExpect(jsonPath("$.data[0].teamName").value(Matchers.nullValue()))
-                .andExpect(jsonPath("$.data[0].averageTotalScore").value(Matchers.closeTo(0.0, 0.01)))
-                .andExpect(jsonPath("$.data[0].publicComments", Matchers.empty()))
-                .andExpect(jsonPath("$.data[0].ratingAverages", Matchers.empty()));
+                .andExpect(jsonPath("$.data", Matchers.empty()));
     }
 
     @Test
@@ -549,12 +577,11 @@ public class EvaluationIntegrationTest extends AbstractIntegrationTest {
         requestParams.add("startWeek", "2023-W31");
         requestParams.add("endWeek", "2023-W32");
 
+        // An empty report, not an error: see testStudentTracyWithNoTeamGeneratesOwnWeeklyPeerEvaluationSummaries
         this.mockMvc.perform(get(this.baseUrl + "/evaluations/students/15").params(requestParams).accept(MediaType.APPLICATION_JSON).header(HttpHeaders.AUTHORIZATION, this.adminBingyangToken))
                 .andExpect(jsonPath("$.flag").value(true))
                 .andExpect(jsonPath("$.code").value(StatusCode.SUCCESS))
-                .andExpect(jsonPath("$.data", Matchers.hasSize(2)))
-                .andExpect(jsonPath("$.data[0].teamName").value(Matchers.nullValue()))
-                .andExpect(jsonPath("$.data[0].averageTotalScore").value(Matchers.closeTo(0.0, 0.01)));
+                .andExpect(jsonPath("$.data", Matchers.empty()));
     }
 
     @Test

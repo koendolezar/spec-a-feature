@@ -169,7 +169,10 @@ public class EvaluationService {
     public PeerEvaluationAverage getPeerEvaluationAverage(String week, Student student) {
         // Get all evaluations for the student in the given week
         List<PeerEvaluation> evaluations = this.evaluationRepository.findByWeekAndEvaluateeId(week, student.getId());
+        return summarizeEvaluations(week, student, evaluations);
+    }
 
+    private PeerEvaluationAverage summarizeEvaluations(String week, Student student, List<PeerEvaluation> evaluations) {
         PeerEvaluationAverage peerEvaluationAverage = new PeerEvaluationAverage();
 
         peerEvaluationAverage.setStudentId(student.getId());
@@ -219,18 +222,26 @@ public class EvaluationService {
 
         report.setSectionName(this.sectionRepository.findById(sectionId).orElseThrow(() -> new ObjectNotFoundException("section", sectionId)).getSectionName());
 
-        // Get all students in the section
-        List<Student> students = this.studentRepository.findBySectionSectionId(sectionId).stream().filter(student -> student.getTeam() != null).collect(Collectors.toList());
+        // BR-non-submitter-status decides who appears. A student whose account is active and who is on a team owes
+        // this week's evaluations, so she always has a row and may be listed as missing. Anyone else (deactivated
+        // under BR-student-lifecycle, which also takes her off her team, or simply not on a team) owes nothing: she
+        // keeps a row only for a week in which evaluations of her were saved, and is never listed as missing.
+        List<Student> studentsOwingEvaluations = new ArrayList<>();
+        for (Student student : this.studentRepository.findBySectionSectionId(sectionId)) {
+            List<PeerEvaluation> evaluationsOfStudent = this.evaluationRepository.findByWeekAndEvaluateeId(week, student.getId());
+            boolean owesEvaluations = student.isActiveOnTeam();
+            if (owesEvaluations) {
+                studentsOwingEvaluations.add(student);
+            }
+            // Compute her average total score, collect all public and private comments, and compute rating averages for each criterion.
+            if (owesEvaluations || !evaluationsOfStudent.isEmpty()) {
+                report.getPeerEvaluationAverages().add(summarizeEvaluations(week, student, evaluationsOfStudent));
+            }
+        }
 
-        // For each student, compute her average total score, collect all public comments and private comments, and compute rating averages for each criterion.
-        students.forEach(student -> {
-            PeerEvaluationAverage peerEvaluationAverage = getPeerEvaluationAverage(week, student);
-            report.getPeerEvaluationAverages().add(peerEvaluationAverage);
-        });
-
-        // Find all students who did not submit evaluations for the given week
+        // Find all students who owed evaluations for the given week and did not submit them
         List<PeerEvaluation> allEvaluationsInAWeek = this.evaluationRepository.findByWeek(week);
-        List<String> studentsMissingPeerEvaluations = students.stream()
+        List<String> studentsMissingPeerEvaluations = studentsOwingEvaluations.stream()
                 // Filter out students who have submitted evaluations. In other words, being an evaluator of some peer evaluation.
                 .filter(student -> allEvaluationsInAWeek.stream().noneMatch(evaluation -> evaluation.getEvaluator().getId().equals(student.getId())))
                 .map(student -> student.getFirstName() + " " + student.getLastName())
@@ -254,7 +265,17 @@ public class EvaluationService {
 
         List<String> weeks = getWeeksBetween(startWeek, endWeek);
 
-        List<PeerEvaluationAverage> peerEvaluationAverages = weeks.stream().map(week -> getPeerEvaluationAverage(week, student)).collect(Collectors.toList());
+        // BR-non-submitter-status, as in the section report: a student who is active and on a team gets a row for every
+        // week in the range. Anyone else (deactivated, or not on a team) gets a row only for a week with saved
+        // evaluations of her, so the weeks after she left do not read as weeks in which she scored zero.
+        boolean owesEvaluations = student.isActiveOnTeam();
+        List<PeerEvaluationAverage> peerEvaluationAverages = new ArrayList<>();
+        for (String week : weeks) {
+            List<PeerEvaluation> evaluationsOfStudent = this.evaluationRepository.findByWeekAndEvaluateeId(week, student.getId());
+            if (owesEvaluations || !evaluationsOfStudent.isEmpty()) {
+                peerEvaluationAverages.add(summarizeEvaluations(week, student, evaluationsOfStudent));
+            }
+        }
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 

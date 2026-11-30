@@ -70,6 +70,18 @@ public class StudentController {
         return new Result(true, StatusCode.SUCCESS, "Update student successfully", updatedStudentDto);
     }
 
+    /**
+     * UC-STU-deactivate-student. A repeated request is a successful no-op that says so (extension 3a), so the
+     * caller can tell the two outcomes apart by the message.
+     */
+    @PatchMapping("/{studentId}/deactivate")
+    public Result deactivateStudent(@PathVariable Integer studentId) {
+        StudentDeactivation deactivation = this.studentService.deactivateStudent(studentId);
+        StudentDto studentDto = this.studentToStudentDtoConverter.convert(deactivation.student());
+        String message = deactivation.changed() ? "Deactivate student successfully" : "Student is already deactivated";
+        return new Result(true, StatusCode.SUCCESS, message, studentDto);
+    }
+
     @DeleteMapping("/{studentId}")
     public Result deleteStudent(@PathVariable Integer studentId) {
         this.studentService.deleteStudent(studentId);

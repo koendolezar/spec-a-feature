@@ -596,6 +596,92 @@ class EvaluationServiceTest {
     }
 
     @Test
+    void testSectionReportRetainsADeactivatedStudentForAWeekWithSavedEvaluations() {
+        // Given
+        // Eric is deactivated under BR-student-lifecycle, which disables his account and takes him off Team1. His
+        // teammates evaluated him in 2023-W31 before that. BR-non-submitter-status: the report retains a student's
+        // historical evaluation results for a week with saved evaluations.
+        this.eric.setEnabled(false);
+        this.eric.getTeam().removeStudent(this.eric);
+        given(this.sectionRepository.findById(2)).willReturn(Optional.of(new Section("2023-2024", LocalDate.of(2023, 8, 14), LocalDate.of(2024, 4, 29), true, DayOfWeek.MONDAY, LocalTime.of(23, 59), DayOfWeek.TUESDAY, LocalTime.of(23, 59))));
+        given(this.studentRepository.findBySectionSectionId(2)).willReturn(this.students);
+        given(this.evaluationRepository.findByWeek("2023-W31")).willReturn(this.evaluations);
+        // The report asks about every student in the course section; under strict stubs the broad stub has to come
+        // first so that the other students' lookups match something. The narrow one below wins for Eric.
+        given(this.evaluationRepository.findByWeekAndEvaluateeId(anyString(), anyInt())).willReturn(List.of());
+        given(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W31", 4)).willReturn(this.ericsW31Evaluations);
+
+        // When
+        WeeklyPeerEvaluationReport report = this.evaluationService.generateWeeklyPeerEvaluationReportForSection(2, "2023-W31");
+
+        // Then
+        PeerEvaluationAverage ericsRow = report.getPeerEvaluationAverages().stream()
+                .filter(row -> row.getStudentId() == 4).findFirst().orElseThrow();
+        assertThat(ericsRow.getAverageTotalScore()).isCloseTo(50.0, within(0.01)); // The same 50.0 as before he left
+        assertThat(ericsRow.getPublicComments()).hasSize(3);
+        assertThat(ericsRow.getTeamName()).isNull();
+    }
+
+    @Test
+    void testSectionReportOmitsDeactivatedAndUnteamedStudentsWithoutSavedEvaluations() {
+        // Given
+        // BR-non-submitter-status, for 2023-W33, a week in which nobody submitted and nobody was evaluated:
+        // - Eric was deactivated through UC-STU-deactivate-student (account disabled, taken off Team1)
+        // - Woody's account is disabled but he is still on Team2 (deactivated before deactivation removed teams)
+        // - Tracy is active but has never been on a team
+        // None of them owes evaluations, so none has a row or is listed as missing. John, Jerry and Amanda are
+        // active on a team, so each keeps a row and is listed as missing.
+        this.eric.setEnabled(false);
+        this.eric.getTeam().removeStudent(this.eric);
+        this.woody.setEnabled(false);
+        Student tracy = new Student("tracy", "Tracy", "Nicholson", "t.nicholson@abc.edu", "123456", true, "student");
+        tracy.setId(15);
+        List<Student> sectionStudents = new java.util.ArrayList<>(this.students);
+        sectionStudents.add(tracy);
+
+        given(this.sectionRepository.findById(2)).willReturn(Optional.of(new Section("2023-2024", LocalDate.of(2023, 8, 14), LocalDate.of(2024, 4, 29), true, DayOfWeek.MONDAY, LocalTime.of(23, 59), DayOfWeek.TUESDAY, LocalTime.of(23, 59))));
+        given(this.studentRepository.findBySectionSectionId(2)).willReturn(sectionStudents);
+        given(this.evaluationRepository.findByWeek("2023-W33")).willReturn(List.of());
+
+        // When
+        WeeklyPeerEvaluationReport report = this.evaluationService.generateWeeklyPeerEvaluationReportForSection(2, "2023-W33");
+
+        // Then
+        assertThat(report.getPeerEvaluationAverages()).extracting(PeerEvaluationAverage::getStudentId).containsExactly(3, 5, 7);
+        assertThat(report.getStudentsMissingPeerEvaluations()).containsExactly("John Smith", "Jerry Moon", "Amanda Wagner");
+    }
+
+    @Test
+    void testStudentReportKeepsOnlyWeeksWithSavedEvaluationsForADeactivatedStudent() {
+        // Given
+        // UC-EVA-student-evaluation-report and BR-non-submitter-status: for a deactivated student, historical results
+        // are included only for weeks with saved evaluations. Eric was evaluated in 2023-W31 and W32, then deactivated
+        // (account disabled, taken off Team1); nobody evaluated him in W33.
+        this.eric.setEnabled(false);
+        this.eric.getTeam().removeStudent(this.eric);
+        given(this.studentRepository.findById(4)).willReturn(Optional.of(this.eric));
+        given(this.evaluationRepository.findByWeekAndEvaluateeId(anyString(), anyInt())).willReturn(List.of());
+        given(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W31", 4)).willReturn(this.ericsW31Evaluations);
+        given(this.evaluationRepository.findByWeekAndEvaluateeId("2023-W32", 4)).willReturn(this.ericsW32Evaluations);
+
+        Instructor instructor = new Instructor();
+        instructor.setRoles("instructor");
+        MyUserPrincipal myUserPrincipal = new MyUserPrincipal(instructor);
+        SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
+        securityContext.setAuthentication(new UsernamePasswordAuthenticationToken(myUserPrincipal, null, myUserPrincipal.getAuthorities()));
+        SecurityContextHolder.setContext(securityContext);
+
+        // When
+        List<PeerEvaluationAverage> peerEvaluationAverages = this.evaluationService.generateEvaluationSummariesForStudent(4, "2023-W31", "2023-W33");
+
+        // Then: W31 and W32 keep their results (testGenerateEvaluationSummariesForStudent shows the same 50.0 and 41.66
+        // while he was active); W33 has no row instead of a zero
+        assertThat(peerEvaluationAverages).extracting(PeerEvaluationAverage::getWeek).containsExactly("2023-W31", "2023-W32");
+        assertThat(peerEvaluationAverages.get(0).getAverageTotalScore()).isCloseTo(50.0, within(0.01));
+        assertThat(peerEvaluationAverages.get(1).getAverageTotalScore()).isCloseTo(41.66, within(0.01));
+    }
+
+    @Test
     void testGenerateWeeklyPeerEvaluationSummaryForStudent() {
         // Given
         given(this.studentRepository.findById(4)).willReturn(Optional.of(this.eric));

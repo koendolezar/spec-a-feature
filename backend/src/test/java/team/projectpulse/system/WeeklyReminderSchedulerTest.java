@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import team.projectpulse.section.Section;
 import team.projectpulse.section.SectionService;
 import team.projectpulse.student.Student;
+import team.projectpulse.team.Team;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -97,6 +98,37 @@ class WeeklyReminderSchedulerTest {
     }
 
     @Test
+    void testSendWeeklyRemindersSkipsDeactivatedAndUnteamedStudents() {
+        // Given
+        // BR-non-submitter-status: a student is reminded only while her account is active and she is on a team.
+        Section section = sectionDueOnMonday("Fall 2026", List.of("active@abc.edu"));
+        Team team = section.getStudents().get(0).getTeam();
+
+        // Deactivated through UC-STU-deactivate-student: account disabled and taken off her team
+        Student withdrawn = new Student("withdrawn@abc.edu", "First", "Last", "withdrawn@abc.edu", "123456", false, "student");
+        section.addStudent(withdrawn);
+
+        // Account disabled while still on a team (deactivated before deactivation took students off their teams)
+        Student disabledOnTeam = new Student("disabled@abc.edu", "First", "Last", "disabled@abc.edu", "123456", false, "student");
+        team.addStudent(disabledOnTeam);
+        section.addStudent(disabledOnTeam);
+
+        // Active, but not assigned to a team yet
+        Student unteamed = new Student("unteamed@abc.edu", "First", "Last", "unteamed@abc.edu", "123456", true, "student");
+        section.addStudent(unteamed);
+
+        given(this.sectionService.findReminderEligibleSectionsForWeek("2026-W38")).willReturn(List.of(section));
+
+        // When
+        scheduler(LocalDate.of(2026, 9, 14), true).sendWeeklyReminders();
+
+        // Then
+        ArgumentCaptor<String> recipients = ArgumentCaptor.forClass(String.class);
+        verify(this.emailService, times(1)).sendReminderEmail(recipients.capture(), anyString(), anyString());
+        assertThat(recipients.getAllValues()).containsExactly("active@abc.edu");
+    }
+
+    @Test
     void testSendWeeklyRemindersSkipsADayWithNothingDue() {
         // Given
         // Sep 15, 2026 is a Tuesday; this section's peer evaluations are due on Wednesdays, so nothing is due
@@ -125,11 +157,20 @@ class WeeklyReminderSchedulerTest {
         return new WeeklyReminderScheduler(this.emailService, this.sectionService, fixedClock, enabled);
     }
 
+    /**
+     * A course section whose weekly activity reports are due on Mondays, with one active student on a team per email.
+     * The students are on a team because BR-non-submitter-status only reminds a student who is active and on a team.
+     */
     private Section sectionDueOnMonday(String sectionName, List<String> studentEmails) {
         Section section = new Section(sectionName, LocalDate.of(2026, 8, 24), LocalDate.of(2026, 12, 11), true,
                 DayOfWeek.MONDAY, LocalTime.of(23, 59), DayOfWeek.WEDNESDAY, LocalTime.of(23, 59));
         section.setActiveWeeks(List.of("2026-W38"));
-        studentEmails.forEach(email -> section.addStudent(new Student(email, "First", "Last", email, "123456", true, "student")));
+        Team team = new Team("Team1", "Team 1 description", "https://www.team1.com");
+        studentEmails.forEach(email -> {
+            Student student = new Student(email, "First", "Last", email, "123456", true, "student");
+            team.addStudent(student);
+            section.addStudent(student);
+        });
         return section;
     }
 

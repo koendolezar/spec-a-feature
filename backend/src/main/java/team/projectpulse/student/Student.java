@@ -37,4 +37,14 @@ public class Student extends PeerEvaluationUser {
         this.team = team;
     }
 
+    /**
+     * Whether this student currently owes weekly submissions, per BR-non-submitter-status: her account is active
+     * and she is assigned to a team. Only such a student is sent a weekly reminder or listed as missing a peer
+     * evaluation. A student deactivated under BR-student-lifecycle, or one not yet (or no longer) on a team, owes
+     * nothing, though the evaluations already saved about her are kept and still reported.
+     */
+    public boolean isActiveOnTeam() {
+        return isEnabled() && this.team != null;
+    }
+
 }

@@ -1,13 +1,15 @@
 package team.projectpulse.student;
 
+import team.projectpulse.section.Section;
 import team.projectpulse.system.UserUtils;
 import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
 
 /**
  * Answers the questions a route asks about one named student: is that student the caller herself
- * ({@code isStudentSelf}), and is the caller an instructor of that student's course section
- * ({@code isCurrentUserInstructorOfStudentSection}).
+ * ({@code isStudentSelf}), is the caller an instructor of that student's course section
+ * ({@code isCurrentUserInstructorOfStudentSection}), and may the caller change that student's account lifecycle
+ * ({@code canChangeStudentLifecycle}).
  *
  * <p>Every check fails closed: an id that names no row, or a link not yet established, is denied rather than
  * throwing. These methods run inside an {@code AuthorizationManager}, upstream of the {@code DispatcherServlet},
@@ -45,6 +47,33 @@ public class StudentSecurityService {
         }
         return student.getSection().getInstructors().stream()
                 .anyMatch(instructor -> instructor.getId().equals(instructorIdFromJwt));
+    }
+
+    /**
+     * Whether the caller may deactivate (and later reactivate) this student, per BR-student-lifecycle: the course
+     * admin who owns the student's course, or an instructor assigned to the student's course section. The two are
+     * checked separately because neither implies the other: a course admin need not be assigned to every course
+     * section of her course, and an assigned instructor is not a course admin. Nobody may change the lifecycle of
+     * her own account, so a caller naming herself is refused before anything is loaded.
+     *
+     * <p>Fails closed like every check here: an id that names no student is {@code false}, not an exception.
+     *
+     * @param studentId the id of the student whose account would change, NOT the current user's id
+     */
+    public boolean canChangeStudentLifecycle(Integer studentId) {
+        Integer userIdFromJwt = this.userUtils.getUserId();
+        if (userIdFromJwt == null || studentId.equals(userIdFromJwt)) {
+            return false;
+        }
+        Student student = this.studentRepository.findById(studentId).orElse(null);
+        if (student == null) {
+            return false;
+        }
+        Section section = student.getSection();
+        boolean ownsStudentsCourse = section.getCourse().getCourseAdmin().getId().equals(userIdFromJwt);
+        boolean assignedToStudentsSection = section.getInstructors().stream()
+                .anyMatch(instructor -> instructor.getId().equals(userIdFromJwt));
+        return ownsStudentsCourse || assignedToStudentsSection;
     }
 
 }
